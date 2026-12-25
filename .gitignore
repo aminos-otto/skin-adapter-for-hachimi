@@ -1,0 +1,14 @@
+bin/
+obj/
+.vs/
+test-*/
+*.zip
+*.dcx
+*.nrvoice
+*.exe
+*.dll
+*.user
+SkinAdapterBackups/
+SkinManagerData/
+自制皮肤/
+*.log
