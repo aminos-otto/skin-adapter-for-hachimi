@@ -7,35 +7,68 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Reflection;
+using System.Runtime.Loader;
 namespace SkinAdapter {
 
 // Run the launcher's own importer against a private copy of its registry.
 // Nothing in the real installation changes until Plan.Commit.
 public static class NativeImport {
-    static Assembly Load(string app,string name,string expected){
-        var path=IO.Safe(Path.Combine(app,"NightreignModLauncher."+name+".dll"));
-        IO.Require(IO.Hash(IO.Read(path))==expected,"当前启动器组件尚未验证，已停止导入 "+name);
-        return Assembly.LoadFrom(path);
-    }
-    static object Service(string app,string data){
-        Load(app,"Core","06a07afe48e4fcf83a98e1c5d04af749beff5d66dbd66f1e291ae0ac1a1e3172");
-        var lib=Load(app,"Infrastructure","ad8009e7c483aab0aeba1cb2e232adb28a4a11108663641a4d501c5f2e41dfba");
-        var paths=Activator.CreateInstance(lib.GetType("NightreignModLauncher.Infrastructure.DataPaths"),new object[]{data});
-        return Activator.CreateInstance(lib.GetType("NightreignModLauncher.Infrastructure.Services.SkinService"),new[]{paths});
-    }
-    static JsonElement Call(object svc,string name,params object[] args){
-        try{return Util.Parse(JsonSerializer.Serialize(svc.GetType().GetMethod(name).Invoke(svc,args)));}
-        catch(TargetInvocationException e){throw new InvalidDataException(e.InnerException.Message,e.InnerException);}
+    // Scope assembly resolution to one import, including when the player switches installations.
+    internal sealed class Launcher : AssemblyLoadContext {
+        readonly string app;
+        object service;
+        MethodInfo inspect,import;
+        public Launcher(string folder):base("SkinAdapter.Import",true){app=IO.Safe(folder);}
+        Assembly Component(string suffix){
+            var name="NightreignModLauncher."+suffix;
+            var path=IO.Safe(Path.Combine(app,name+".dll"));
+            IO.Require(File.Exists(path),"缺少基米包组件 "+name);
+            using(var file=File.OpenRead(path)){
+                var lib=LoadFromStream(file);
+                IO.Require(lib.GetName().Name==name,"组件名称异常 "+name);
+                return lib;
+            }
+        }
+        public void Open(string data){
+            Component("Core");
+            var lib=Component("Infrastructure");
+            var paths=lib.GetType("NightreignModLauncher.Infrastructure.DataPaths");
+            var type=lib.GetType("NightreignModLauncher.Infrastructure.Services.SkinService");
+            IO.Require(paths!=null&&type!=null,"基米包缺少皮肤导入服务");
+            var ctor=paths.GetConstructor(new[]{typeof(string)});
+            var factory=type.GetConstructor(new[]{paths});
+            IO.Require(ctor!=null&&factory!=null,"基米包皮肤服务初始化接口已变化");
+            inspect=Find(type,"UserInspect",typeof(string),typeof(string));
+            import=Find(type,"UserImport",typeof(string),typeof(IReadOnlyList<ValueTuple<string,string>>),typeof(string));
+            service=factory.Invoke(new[]{ctor.Invoke(new object[]{data})});
+        }
+        internal static MethodInfo Find(Type type,string name,params Type[] args){
+            var method=type.GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.ExactBinding,null,args,null);
+            IO.Require(method!=null&&!method.ContainsGenericParameters&&method.ReturnType!=typeof(void)&&
+                !typeof(System.Threading.Tasks.Task).IsAssignableFrom(method.ReturnType),"基米包导入接口不兼容 "+name);
+            return method;
+        }
+        object Call(MethodInfo method,params object[] args){
+            try{return method.Invoke(service,args);}
+            catch(TargetInvocationException e){throw new InvalidDataException(e.InnerException.Message,e.InnerException);}
+        }
+        public JsonElement Inspect(string zip,string game){
+            var data=Call(inspect,zip,game);
+            return Util.Parse(JsonSerializer.Serialize(data,new JsonSerializerOptions()));
+        }
+        public void Import(string zip,string key,string label,string game){
+            Call(import,zip,new[]{new ValueTuple<string,string>(key,label)},game);
+        }
     }
     public static string Fingerprint(Plan plan,Package p){return Run(plan,p,true);}
     public static string Prepare(Plan plan,Package p){return Run(plan,p,false);}
     static string Run(Plan plan,Package p,bool inspect){
         string temp=Path.Combine(Path.GetTempPath(),"Hachimi-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
+        var svc=new Launcher(Directory.GetParent(plan.Root).FullName);
         try{
             string zip=Path.Combine(temp,"parts.zip");
             p.ExportModels(zip);
-            string app=Directory.GetParent(plan.Root).FullName;
             string game=IO.Json(plan.Get("settings-v1.json")).Str("gameDirectory");
             IO.Require(File.Exists(Path.Combine(game,"nightreign.exe")),"请先在基米包设置中指定游戏路径");
             var parked=inspect?new JsonElement[0]:plan.Disabled();
@@ -44,8 +77,8 @@ public static class NativeImport {
             string data=Path.Combine(temp,"Data"),registry=Path.Combine(data,Plan.Registry);
             Directory.CreateDirectory(Path.GetDirectoryName(registry));
             if(!inspect&&plan.Get(Plan.Registry)!=null)File.WriteAllBytes(registry,Availability.WithRows(plan.Get(Plan.Registry),before));
-            var svc=Service(app,data);
-            var scan=Call(svc,"UserInspect",zip,game);
+            svc.Open(data);
+            var scan=svc.Inspect(zip,game);
             var sets=scan.GetProperty("sets").EnumerateArray().ToArray();
             IO.Require(sets.Length==1,"启动器没有识别出唯一模型");
             var set=sets[0];
@@ -53,7 +86,7 @@ public static class NativeImport {
             IO.Require(set.Num("model").ToString()==p.Source,"模型编号不一致");
             string label=p.Source=="7154"&&p.Profile!=null?"灰姑娘":p.Name;
             if(label.Length>40)label=label.Substring(0,40);
-            Call(svc,"UserImport",zip,new[]{new ValueTuple<string,string>(set.Str("key"),label)},game);
+            svc.Import(zip,set.Str("key"),label,game);
             var bytes=IO.Read(registry);
             var doc=IO.Json(bytes);
             var rows=doc.GetProperty("skins").EnumerateArray().ToArray();
@@ -63,6 +96,7 @@ public static class NativeImport {
             var row=rows.Single(q=>before.All(r=>q.Num("slot")!=r.Num("slot")));
             int slot=row.Num("slot");
             IO.Require(slot>=0&&slot<10&&row.Num("model")==7900+slot&&row.Num("source").ToString()==p.Source,"槽位异常");
+            IO.Require(!string.IsNullOrWhiteSpace(row.Str("print"))&&row.GetProperty("files").GetArrayLength()>0,"导入结果缺少指纹或模型");
             if(inspect)return row.Str("print");
             IO.Require(!parked.Any(r=>r.Str("print")==row.Str("print")),"此皮肤已停用，请到已安装列表勾选启用");
             var repeated=before.Where(r=>r.Str("print")==row.Str("print")).ToArray();
@@ -90,7 +124,8 @@ public static class NativeImport {
             }
             if(scan.Num("badMaterialCount")>0)result+=" · 部分材质无法使用";
             return result;
-        }finally{Directory.Delete(temp,true);}
+        }catch(KeyNotFoundException ex){throw new InvalidDataException("基米包返回的数据缺少必要字段",ex);}
+        finally{svc.Unload();Directory.Delete(temp,true);}
     }
 }
 }

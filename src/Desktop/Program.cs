@@ -79,7 +79,7 @@ public class Program:Form {
         public bool Active;
     }
     public Program(){
-        Text="Skin Adapter for Hachimi    /    0.3.0 alpha";
+        Text="Skin Adapter for Hachimi    /    0.4.0 alpha";
         BackColor=Color.FromArgb(19,25,35);ForeColor=Color.WhiteSmoke;
         Font=new Font("Microsoft YaHei UI",10);ClientSize=new Size(1020,616);
         MinimumSize=new Size(1020,630);StartPosition=FormStartPosition.CenterScreen;

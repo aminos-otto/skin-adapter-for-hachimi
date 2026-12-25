@@ -9,11 +9,21 @@ using System.Text.RegularExpressions;
 namespace SkinAdapter {
 
 class Smoke {
+    static int Probe(string folder){
+        var host=new NativeImport.Launcher(Path.GetFullPath(folder));
+        try{
+            host.Open(folder);
+            return host.Inspect("","").Num("version");
+        }finally{host.Unload();}
+    }
     static void Reject(Action action){
         try{action();}catch(InvalidDataException){return;}
         throw new Exception("Expected rejection");
     }
     static void Main(string[] args){
+        IO.Require(Probe("bin/v1")==1&&Probe("bin/v2")==2,"compatible launcher update");
+        Reject(()=>Probe("bin/missing"));
+        Console.WriteLine("PASS compatible updates / missing API");
         string dir=Path.Combine(Environment.CurrentDirectory,"test-"+Guid.NewGuid().ToString("N"));
         string data=Path.Combine(dir,"Game","Launcher","App","Data");
         Directory.CreateDirectory(data);

@@ -5,7 +5,7 @@
 ## 代码入口
 
 - `src/Core/Package.cs` 读取目录、DCX 和嵌套 ZIP，只向导入器提交模型文件。单次处理一套皮肤。单独的材质和 face.glb 不会传入。
-- `src/Core/NativeImport.cs` 由独立工具调用本机 beta8 的 SkinService。在临时目录运行 UserInspect 和 UserImport，检查已有登记，收集新模型和登记。组件哈希变化时停止。启动器内部可省去这层。
+- `src/Core/NativeImport.cs` 由独立工具调用本机的 SkinService。在临时目录运行 UserInspect 和 UserImport，检查已有登记，收集新模型和登记。每次调用都重新加载本机组件，检查所需构造函数、同步方法签名和实际登记结果。接口检查不能验证组件来源，请只选择可信的基米包目录。启动器内部可省去这层。
 - `src/Core/Adapt.cs` 根据实际槽位处理附加资源。枫糖 R3 的骨架、表情和语音与灰姑娘 2.0 的实验性骨架绑定分别使用专用规则。
 - `src/Core/Plan.cs` 收集变更、备份、检查预览后的文件变化并在失败后尝试回滚。Commit 要求启动器退出。嵌入时应将写入交给宿主统一管理。
 
